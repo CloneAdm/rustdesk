@@ -137,18 +137,21 @@ class AudioReader(val bufSize: Int, private val maxFrames: Int, pcm16: Boolean) 
         val buffer = bufferPool[currentPos]
         val samples = pcm16Samples
         if (samples != null) {
-            val count = audioRecord.read(samples, 0, samples.size, READ_BLOCKING)
-            if (count <= 0) return null
+            var filled = 0
+            while (filled < samples.size) {
+                val count = audioRecord.read(samples, filled, samples.size - filled, READ_BLOCKING)
+                if (count <= 0) return null
+                filled += count
+            }
 
             buffer.clear()
             buffer.order(java.nio.ByteOrder.nativeOrder())
-            for (i in 0 until count) {
-                buffer.putFloat(samples[i] / 32768f)
+            for (sample in samples) {
+                buffer.putFloat(sample / 32768f)
             }
             buffer.flip()
             next()
-            // JNI reads the direct buffer capacity, including on short reads.
-            return if (count == samples.size) buffer else buffer.slice()
+            return buffer
         }
 
         val res = audioRecord.read(buffer, bufSize, READ_BLOCKING)

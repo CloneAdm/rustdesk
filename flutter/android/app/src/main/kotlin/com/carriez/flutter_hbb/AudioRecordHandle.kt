@@ -114,7 +114,9 @@ class AudioRecordHandle(private var context: Context, private var isVideoStart: 
         }
         val pcm16 = recorder.audioFormat == AudioFormat.ENCODING_PCM_16BIT
         val bufferSize = if (pcm16) {
-            recorder.bufferSizeInFrames * recorder.channelCount * Float.SIZE_BYTES
+            // The Android Opus sender splits input into 960-sample blocks.
+            // Read two blocks so it can encode both as 10 ms stereo frames.
+            2 * 960 * Float.SIZE_BYTES
         } else 2 * 4 * AudioRecord.getMinBufferSize(
             AUDIO_SAMPLE_RATE,
             AUDIO_CHANNEL_MASK,
