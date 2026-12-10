@@ -108,7 +108,8 @@ fun startAction(context: Context, action: String) {
     }
 }
 
-class AudioReader(val bufSize: Int, private val maxFrames: Int) {
+class AudioReader(val bufSize: Int, private val maxFrames: Int, pcm16: Boolean) {
+    private val pcm16Samples = if (pcm16) ShortArray(bufSize / Float.SIZE_BYTES) else null
     private var currentPos = 0
     private val bufferPool: Array<ByteBuffer>
 
@@ -134,6 +135,22 @@ class AudioReader(val bufSize: Int, private val maxFrames: Int) {
     @RequiresApi(Build.VERSION_CODES.M)
     fun readSync(audioRecord: AudioRecord): ByteBuffer? {
         val buffer = bufferPool[currentPos]
+        val samples = pcm16Samples
+        if (samples != null) {
+            val count = audioRecord.read(samples, 0, samples.size, READ_BLOCKING)
+            if (count <= 0) return null
+
+            buffer.clear()
+            buffer.order(java.nio.ByteOrder.nativeOrder())
+            for (i in 0 until count) {
+                buffer.putFloat(samples[i] / 32768f)
+            }
+            buffer.flip()
+            next()
+            // JNI reads the direct buffer capacity, including on short reads.
+            return if (count == samples.size) buffer else buffer.slice()
+        }
+
         val res = audioRecord.read(buffer, bufSize, READ_BLOCKING)
         return if (res > 0) {
             next()
