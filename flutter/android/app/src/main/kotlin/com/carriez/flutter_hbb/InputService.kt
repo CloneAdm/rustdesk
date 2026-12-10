@@ -24,6 +24,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.provider.Settings
 import android.view.KeyEvent as KeyEventAndroid
+import android.view.View
 import android.view.ViewConfiguration
 import android.graphics.Rect
 import android.media.AudioManager
@@ -66,7 +67,7 @@ const val MOUSE_TYPE_WHEEL = 3
 const val MOUSE_WHEEL_STEP = 90
 // Android TV: pointer travel per drag scroll step, and the minimum time
 // between wheel scroll steps.
-const val TV_DRAG_STEP = 150
+const val TV_DRAG_STEP = 90
 const val TV_SCROLL_INTERVAL = 120L
 
 const val TOUCH_SCALE_START = 1
@@ -124,6 +125,8 @@ class InputService : AccessibilityService() {
     // On Android TV a drag scrolls with accessibility actions, because the
     // TV ignores injected touch gestures.
     private var tvDragScroll = false
+    private var tvDragRange: AccessibilityNodeInfo? = null
+    private var tvDragLastX = 0
     private var tvDragLastY = 0
     private var lastTvScrollTime = 0L
     // 100(tap timeout) + 400(long press timeout)
@@ -186,6 +189,7 @@ class InputService : AccessibilityService() {
 
             leftIsDown = true
             tvLongPressed = false
+            tvDragRange = null
             startGesture(mouseX, mouseY)
             if (isTv) {
                 tvTapPending = true
@@ -230,8 +234,27 @@ class InputService : AccessibilityService() {
             // A slow drag can pass the touch slop without any single move
             // cancelling the long press, so cancel it here.
             isWaitingLongPress = false
-            tvDragScroll = true
-            tvDragLastY = tvTapDownY
+            tvDragRange = findClickableNodeAt(tvTapDownX, tvTapDownY)?.takeIf { node ->
+                node.rangeInfo != null && node.actionList.any {
+                    it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
+                }
+            }
+            if (tvDragRange == null) {
+                tvDragScroll = true
+                tvDragLastX = tvTapDownX
+                tvDragLastY = tvTapDownY
+            }
+        }
+
+        tvDragRange?.let { node ->
+            if (mask == 0 || mask == LEFT_MOVE || mask == LEFT_UP) {
+                setTvRangeAt(node, mouseX)
+            }
+            if (mask == LEFT_UP) {
+                tvDragRange = null
+                leftIsDown = false
+            }
+            return
         }
 
         if (tvDragScroll) {
@@ -244,10 +267,12 @@ class InputService : AccessibilityService() {
             if (leftIsDown) {
                 // One scroll step per TV_DRAG_STEP pixels of pointer travel.
                 // Dragging up pulls the content up, like a touch screen.
+                val dx = mouseX - tvDragLastX
                 val dy = mouseY - tvDragLastY
-                if (abs(dy) >= TV_DRAG_STEP) {
+                if (max(abs(dx), abs(dy)) >= TV_DRAG_STEP) {
+                    tvDragLastX = mouseX
                     tvDragLastY = mouseY
-                    tvScrollAt(tvTapDownX, tvTapDownY, dy < 0)
+                    tvScrollAt(tvTapDownX, tvTapDownY, tvScrollDirection(dx, dy))
                 }
                 return
             }
@@ -291,13 +316,16 @@ class InputService : AccessibilityService() {
 
         // On Android TV the wheel scrolls the view under the pointer with
         // accessibility actions, because the TV ignores injected swipes.
-        if (mask == MOUSE_TYPE_WHEEL && isTv) {
-            if (_y != 0) {
-                val now = System.currentTimeMillis()
-                if (now - lastTvScrollTime >= TV_SCROLL_INTERVAL) {
-                    lastTvScrollTime = now
-                    tvScrollAt(mouseX, mouseY, _y < 0)
-                }
+        if (isTv && (mask == MOUSE_TYPE_WHEEL || mask == WHEEL_UP || mask == WHEEL_DOWN)) {
+            val direction = when (mask) {
+                WHEEL_UP -> View.FOCUS_UP
+                WHEEL_DOWN -> View.FOCUS_DOWN
+                else -> if (_x == 0 && _y == 0) return else tvScrollDirection(_x, _y)
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastTvScrollTime >= TV_SCROLL_INTERVAL) {
+                lastTvScrollTime = now
+                tvScrollAt(mouseX, mouseY, direction)
             }
             return
         }
@@ -844,11 +872,40 @@ class InputService : AccessibilityService() {
         }
     }
 
-    // Scrolls the smallest scrollable node under (x, y); [forward] moves the
-    // content toward its end. Falls back to D-pad up/down, which moves focus
-    // and scrolls focused lists.
-    private fun tvScrollAt(x: Int, y: Int, forward: Boolean) {
-        val action = if (forward) {
+    @RequiresApi(Build.VERSION_CODES.N)
+    private fun setTvRangeAt(node: AccessibilityNodeInfo, x: Int) {
+        if (!node.refresh()) return
+        val range = node.rangeInfo ?: return
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        if (bounds.width() <= 0) return
+        val fraction = ((x - bounds.left).toFloat() / bounds.width()).coerceIn(0f, 1f)
+        val value = range.min + fraction * (range.max - range.min)
+        val arguments = Bundle().apply {
+            putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value)
+        }
+        node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, arguments)
+    }
+
+    private fun tvScrollDirection(dx: Int, dy: Int): Int {
+        return if (abs(dx) > abs(dy)) {
+            if (dx < 0) View.FOCUS_RIGHT else View.FOCUS_LEFT
+        } else {
+            if (dy < 0) View.FOCUS_DOWN else View.FOCUS_UP
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    private fun tvScrollAt(x: Int, y: Int, direction: Int) {
+        val directional = when (direction) {
+            View.FOCUS_UP -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+            View.FOCUS_LEFT -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id
+            View.FOCUS_RIGHT -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id
+            else -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+        }
+        val vertical = direction == View.FOCUS_UP || direction == View.FOCUS_DOWN
+        val forward = direction == View.FOCUS_DOWN || direction == View.FOCUS_RIGHT
+        val generic = if (forward) {
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         } else {
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
@@ -856,27 +913,38 @@ class InputService : AccessibilityService() {
         val roots = windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(rootInActiveWindow) }
         for (root in roots) {
             val found = ArrayList<Pair<AccessibilityNodeInfo, Long>>()
-            collectScrollableAt(root, x, y, found)
+            collectScrollableAt(root, x, y, directional, found)
             for ((node, _) in found.asReversed().sortedBy { it.second }) {
-                if (node.performAction(action)) {
-                    Log.d(logTag, "tv scroll x:$x y:$y forward:$forward node:${node.className}")
+                if (node.actionList.any { it.id == directional } && node.performAction(directional)) {
+                    return
+                }
+                if ((vertical || (node.collectionInfo?.columnCount ?: 0) > 1) &&
+                    node.performAction(generic)
+                ) {
                     return
                 }
             }
-            if (found.isNotEmpty()) {
-                break
-            }
         }
+
         if (Build.VERSION.SDK_INT >= 33) {
-            val ok = performGlobalAction(if (forward) GLOBAL_ACTION_DPAD_DOWN else GLOBAL_ACTION_DPAD_UP)
-            Log.d(logTag, "tv scroll x:$x y:$y forward:$forward dpad ok:$ok")
+            val global = when (direction) {
+                View.FOCUS_UP -> GLOBAL_ACTION_DPAD_UP
+                View.FOCUS_LEFT -> GLOBAL_ACTION_DPAD_LEFT
+                View.FOCUS_RIGHT -> GLOBAL_ACTION_DPAD_RIGHT
+                else -> GLOBAL_ACTION_DPAD_DOWN
+            }
+            if (performGlobalAction(global)) return
         }
+        // D-pad global actions are unavailable on Android 11 TV.
+        findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.focusSearch(direction)
+            ?.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
     }
 
     private fun collectScrollableAt(
         node: AccessibilityNodeInfo,
         x: Int,
         y: Int,
+        directional: Int,
         found: MutableList<Pair<AccessibilityNodeInfo, Long>>
     ) {
         val rect = Rect()
@@ -884,12 +952,12 @@ class InputService : AccessibilityService() {
         if (!rect.contains(x, y)) {
             return
         }
-        if (node.isScrollable() && node.isVisibleToUser()) {
+        if (node.isVisibleToUser() && (node.isScrollable || node.actionList.any { it.id == directional })) {
             found.add(Pair(node, rect.width().toLong() * rect.height()))
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            collectScrollableAt(child, x, y, found)
+            collectScrollableAt(child, x, y, directional, found)
         }
     }
 
