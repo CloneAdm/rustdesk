@@ -10,11 +10,9 @@
 #include <unistd.h>
 
 enum {
-    CAPTURE_WIDTH = 320,
-    CAPTURE_HEIGHT = 180,
+    MAX_CAPTURE_WIDTH = 640,
     DISPLAY_WIDTH = 1920,
     DISPLAY_HEIGHT = 1080,
-    FRAME_RATE = 10,
     BUFFER_COUNT = 4,
     // Start VDIN instance 1 and capture the composed video and UI planes.
     W2_POSTBLEND_INPUT = 0x11000001,
@@ -28,6 +26,8 @@ struct mapped_buffer {
 struct capture {
     int fd;
     int streaming;
+    int width;
+    int height;
     struct mapped_buffer buffers[BUFFER_COUNT];
 };
 
@@ -46,15 +46,15 @@ static void close_capture(struct capture *capture) {
     free(capture);
 }
 
-static int configure_capture(struct capture *capture) {
+static int configure_capture(struct capture *capture, int fps) {
     int fd = capture->fd;
     unsigned input = W2_POSTBLEND_INPUT;
     struct v4l2_streamparm rate = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE };
     rate.parm.capture.timeperframe.numerator = 1;
-    rate.parm.capture.timeperframe.denominator = FRAME_RATE;
+    rate.parm.capture.timeperframe.denominator = fps;
     struct v4l2_format format = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE };
-    format.fmt.pix.width = CAPTURE_WIDTH;
-    format.fmt.pix.height = CAPTURE_HEIGHT;
+    format.fmt.pix.width = capture->width;
+    format.fmt.pix.height = capture->height;
     format.fmt.pix.pixelformat = V4L2_PIX_FMT_NV21;
     format.fmt.pix.field = V4L2_FIELD_ANY;
     struct v4l2_crop crop = {
@@ -69,8 +69,8 @@ static int configure_capture(struct capture *capture) {
     if (ioctl(fd, VIDIOC_S_INPUT, &input) < 0 ||
         ioctl(fd, VIDIOC_S_PARM, &rate) < 0 ||
         ioctl(fd, VIDIOC_S_FMT, &format) < 0 ||
-        format.fmt.pix.width != CAPTURE_WIDTH ||
-        format.fmt.pix.height != CAPTURE_HEIGHT ||
+        format.fmt.pix.width != (unsigned)capture->width ||
+        format.fmt.pix.height != (unsigned)capture->height ||
         format.fmt.pix.pixelformat != V4L2_PIX_FMT_NV21 ||
         ioctl(fd, VIDIOC_S_CROP, &crop) < 0 ||
         ioctl(fd, VIDIOC_REQBUFS, &request) < 0 ||
@@ -101,37 +101,49 @@ static uint8_t limit_byte(int value) {
     return (uint8_t)value;
 }
 
-static void nv21_to_rgba(const uint8_t *src, uint32_t *dst, int width, int height) {
-    const uint8_t *chroma = src + CAPTURE_WIDTH * CAPTURE_HEIGHT;
-    const int scale_x = width / CAPTURE_WIDTH;
-    const int scale_y = height / CAPTURE_HEIGHT;
-    const size_t row_bytes = (size_t)width * sizeof(*dst);
-    for (int y = 0; y < CAPTURE_HEIGHT; ++y) {
-        const uint8_t *luma_row = src + y * CAPTURE_WIDTH;
-        const uint8_t *chroma_row = chroma + (y / 2) * CAPTURE_WIDTH;
-        uint32_t *row = dst + y * scale_y * width;
-        for (int x = 0; x < CAPTURE_WIDTH; ++x) {
+static void nv21_to_rgba(const uint8_t *src, uint32_t *dst, int src_width, int src_height,
+                         int width, int height) {
+    const uint8_t *chroma = src + src_width * src_height;
+    int columns[DISPLAY_WIDTH];
+    uint32_t source_row[MAX_CAPTURE_WIDTH];
+    int last_y = -1;
+    for (int x = 0; x < width; ++x) columns[x] = x * src_width / width;
+    for (int y = 0; y < height; ++y) {
+        int source_y = y * src_height / height;
+        uint32_t *row = dst + y * width;
+        if (source_y == last_y) {
+            memcpy(row, row - width, (size_t)width * sizeof(*row));
+            continue;
+        }
+        last_y = source_y;
+        const uint8_t *luma_row = src + source_y * src_width;
+        const uint8_t *chroma_row = chroma + (source_y / 2) * src_width;
+        for (int x = 0; x < src_width; ++x) {
             int luma = 298 * ((int)luma_row[x] - 16);
             int v = (int)chroma_row[x & ~1] - 128;
             int u = (int)chroma_row[(x & ~1) + 1] - 128;
             uint32_t red = limit_byte((luma + 409 * v + 128) >> 8);
             uint32_t green = limit_byte((luma - 100 * u - 208 * v + 128) >> 8);
             uint32_t blue = limit_byte((luma + 516 * u + 128) >> 8);
-            uint32_t pixel = 0xff000000u | (blue << 16) | (green << 8) | red;
-            for (int i = 0; i < scale_x; ++i) row[x * scale_x + i] = pixel;
+            source_row[x] = 0xff000000u | (blue << 16) | (green << 8) | red;
         }
-        for (int i = 1; i < scale_y; ++i) memcpy(row + i * width, row, row_bytes);
+        for (int x = 0; x < width; ++x) row[x] = source_row[columns[x]];
     }
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_carriez_flutter_1hbb_W2VideoCapture_openCapture(JNIEnv *env, jobject receiver) {
+Java_com_carriez_flutter_1hbb_W2VideoCapture_openCapture(
+    JNIEnv *env, jobject receiver, jint width, jint height, jint fps) {
     (void)env;
     (void)receiver;
+    if ((width != 320 && width != 480 && width != 640) ||
+        height != width * 9 / 16 || (fps != 5 && fps != 10)) return 0;
     struct capture *capture = calloc(1, sizeof(*capture));
     if (!capture) return 0;
+    capture->width = width;
+    capture->height = height;
     capture->fd = open("/dev/video12", O_RDWR | O_NONBLOCK | O_CLOEXEC);
-    if (capture->fd < 0 || configure_capture(capture) < 0) {
+    if (capture->fd < 0 || configure_capture(capture, fps) < 0) {
         close_capture(capture);
         return 0;
     }
@@ -143,7 +155,6 @@ Java_com_carriez_flutter_1hbb_W2VideoCapture_readFrame(
     JNIEnv *env, jobject receiver, jlong handle, jobject output, jint width, jint height) {
     (void)receiver;
     if (width <= 0 || width > DISPLAY_WIDTH || height <= 0 || height > DISPLAY_HEIGHT) return -1;
-    if (width % CAPTURE_WIDTH || height % CAPTURE_HEIGHT) return -1;
     uint32_t *pixels = (*env)->GetDirectBufferAddress(env, output);
     if (!pixels || (*env)->GetDirectBufferCapacity(env, output) != (jlong)width * height * 4) return -1;
 
@@ -156,10 +167,11 @@ Java_com_carriez_flutter_1hbb_W2VideoCapture_readFrame(
         return errno == EAGAIN || errno == EINTR ? 0 : -1;
     }
 
-    const size_t frame_size = CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2;
+    const size_t frame_size = (size_t)capture->width * capture->height * 3 / 2;
     if (buffer.index >= BUFFER_COUNT ||
         capture->buffers[buffer.index].length < frame_size || buffer.bytesused != frame_size) return -1;
-    nv21_to_rgba(capture->buffers[buffer.index].pixels, pixels, width, height);
+    nv21_to_rgba(capture->buffers[buffer.index].pixels, pixels,
+                 capture->width, capture->height, width, height);
     return ioctl(capture->fd, VIDIOC_QBUF, &buffer) < 0 ? -1 : 1;
 }
 

@@ -27,7 +27,7 @@ internal class W2VideoCapture(private val handler: Handler) {
         }
 
         @Volatile
-        var freeZonaPlayerOpen = false
+        var playerPackage: String? = null
             private set
 
         fun supportsDevice(packageName: String): Boolean =
@@ -55,6 +55,7 @@ internal class W2VideoCapture(private val handler: Handler) {
 
     private val playback = W2DecoderPlayback()
     private var handle = 0L
+    private var currentQuality: W2VideoAppPreferences.Quality? = null
     private var poll: Runnable? = null
     private var watch: Runnable? = null
     private var lastProjection: ByteBuffer? = null
@@ -72,14 +73,16 @@ internal class W2VideoCapture(private val handler: Handler) {
                     val foreground = InputService.ctx?.foregroundPackage()
                         ?.takeUnless { it in excludedPackages }
                     val videoOnScreen = playback.update(foreground, decoderCounters())
-                    freeZonaPlayerOpen = videoOnScreen && foreground == FREEZONA_PACKAGE
+                    playerPackage = if (videoOnScreen) foreground else null
+                    val quality = preferences.quality()
+                    if (handle != 0L && currentQuality != quality) releaseVideo()
                     if (!videoOnScreen || foreground == null || !preferences.allows(foreground)) {
                         if (handle != 0L) releaseVideo()
                         retryAt = 0L
                     } else if (handle == 0L && SystemClock.uptimeMillis() >= retryAt &&
                         nativeLoaded
                     ) {
-                        openVideo(width, height)
+                        openVideo(width, height, quality)
                     }
                     handler.postDelayed(this, 400L)
                 }
@@ -106,14 +109,21 @@ internal class W2VideoCapture(private val handler: Handler) {
         handler.post { reset() }
     }
 
-    private fun openVideo(width: Int, height: Int) {
-        handle = openCapture()
+    private fun openVideo(width: Int, height: Int, quality: W2VideoAppPreferences.Quality) {
+        var actualQuality = quality
+        handle = openCapture(quality.width, quality.height, quality.fps)
+        if (handle == 0L && quality.width != 320) {
+            actualQuality = W2VideoAppPreferences.Quality(320, 180, quality.fps)
+            handle = openCapture(actualQuality.width, actualQuality.height, actualQuality.fps)
+            if (handle != 0L) Log.w(TAG, "Requested resolution unavailable, using 320x180")
+        }
         if (handle == 0L) {
             retryAt = SystemClock.uptimeMillis() + 5000L
             Log.w(TAG, "Amlogic capture unavailable, using sharp desktop capture")
             return
         }
 
+        currentQuality = quality
         val buffer = ByteBuffer.allocateDirect(width * height * 4)
         var lastFrameAt = SystemClock.uptimeMillis()
         var frameCount = 0
@@ -121,14 +131,15 @@ internal class W2VideoCapture(private val handler: Handler) {
             override fun run() {
                 val result = readFrame(handle, buffer, width, height)
                 val now = SystemClock.uptimeMillis()
-                if (result < 0 || now - lastFrameAt > 750L) {
+                val timeout = if (frameCount == 0) 1800L else 1200L
+                if (result < 0 || now - lastFrameAt > timeout) {
                     Log.w(TAG, "Amlogic capture stalled, returning to desktop capture")
                     retryAt = now + 5000L
                     releaseVideo()
                     return
                 }
                 if (result == 1) {
-                    if (!active) Log.i(TAG, "Video mode: Amlogic capture (${playback.owner})")
+                    if (!active) Log.i(TAG, "Video mode: Amlogic capture (${playback.owner}, ${actualQuality.width}x${actualQuality.height} at ${actualQuality.fps} fps)")
                     active = true
                     lastFrameAt = now
                     FFI.onVideoFrameUpdate(buffer)
@@ -151,6 +162,7 @@ internal class W2VideoCapture(private val handler: Handler) {
         active = false
         if (handle != 0L) closeCapture(handle)
         handle = 0L
+        currentQuality = null
         if (wasActive) {
             Log.i(TAG, "Desktop mode: MediaProjection")
             lastProjection?.let { FFI.onVideoFrameUpdate(it) }
@@ -161,7 +173,7 @@ internal class W2VideoCapture(private val handler: Handler) {
     private fun reset() {
         watch?.let { handler.removeCallbacks(it) }
         watch = null
-        freeZonaPlayerOpen = false
+        playerPackage = null
         playback.reset()
         retryAt = 0L
         // A service restart can change the negotiated frame dimensions.
@@ -169,7 +181,7 @@ internal class W2VideoCapture(private val handler: Handler) {
         releaseVideo()
     }
 
-    private external fun openCapture(): Long
+    private external fun openCapture(width: Int, height: Int, fps: Int): Long
     private external fun readFrame(handle: Long, output: ByteBuffer, width: Int, height: Int): Int
     private external fun closeCapture(handle: Long)
 }

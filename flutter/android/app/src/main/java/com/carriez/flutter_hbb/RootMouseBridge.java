@@ -18,6 +18,7 @@ import java.lang.reflect.Method;
 public final class RootMouseBridge {
     static final String SOCKET = "rustdesk-w2-test-mouse";
     static final int MEDIA_PLAY_PAUSE = -1;
+    static final int PLAYER_SPACE = -2;
     private final InputManager manager;
     private final Method inject;
     private int x;
@@ -67,10 +68,11 @@ public final class RootMouseBridge {
     }
 
     private void packet(int mask, int px, int py) throws Exception {
-        if (mask == MEDIA_PLAY_PAUSE) {
+        if (mask == MEDIA_PLAY_PAUSE || mask == PLAYER_SPACE) {
+            int keyCode = mask == PLAYER_SPACE ? KeyEvent.KEYCODE_SPACE : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
             long now = SystemClock.uptimeMillis();
             for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
-                KeyEvent event = new KeyEvent(now, now, action, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent event = new KeyEvent(now, now, action, keyCode,
                         0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
                 if (!Boolean.TRUE.equals(inject.invoke(manager, event, 0))) {
                     throw new IllegalStateException("Play/pause injection rejected");

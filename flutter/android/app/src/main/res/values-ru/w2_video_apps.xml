@@ -5,4 +5,9 @@
     <string name="w2_video_apps_selected">Только выбранные приложения</string>
     <string name="w2_video_apps_empty">Приложения для запуска не найдены.</string>
     <string name="w2_video_apps_apply">Применить</string>
+    <string name="w2_video_quality_title">Качество видеорежима</string>
+    <string name="w2_video_resolution_title">Разрешение захвата</string>
+    <string name="w2_video_resolution_value">Разрешение: %1$d × %2$d</string>
+    <string name="w2_video_fps_title">Ограничение FPS</string>
+    <string name="w2_video_fps_value">%1$d кадров/с</string>
 </resources>

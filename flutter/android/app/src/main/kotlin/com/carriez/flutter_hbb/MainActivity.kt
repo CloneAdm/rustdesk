@@ -297,6 +297,18 @@ class MainActivity : FlutterActivity() {
                         } else null
                     )
                 }
+                "get_w2_video_quality_title" -> {
+                    result.success(
+                        if (W2VideoCapture.supportsDevice(packageName)) {
+                            getString(R.string.w2_video_quality_title)
+                        } else null
+                    )
+                }
+                "show_w2_video_quality" -> {
+                    val supported = W2VideoCapture.supportsDevice(packageName)
+                    if (supported) W2VideoAppPreferences(this).showQuality(this)
+                    result.success(supported)
+                }
                 "show_w2_video_apps" -> {
                     val supported = W2VideoCapture.supportsDevice(packageName)
                     if (supported) W2VideoAppPreferences(this).show(this)

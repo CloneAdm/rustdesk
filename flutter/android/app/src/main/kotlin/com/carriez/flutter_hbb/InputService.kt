@@ -284,7 +284,7 @@ class InputService : AccessibilityService() {
                     return
                 }
                 if (!tryClickNodeAt(tvTapDownX, tvTapDownY)) {
-                    if (freeZonaPlaybackHasFocus()) togglePlayback()
+                    if (playbackHasFocus()) togglePlayback()
                     else endGesture(mouseX, mouseY)
                 }
                 return
@@ -707,7 +707,7 @@ class InputService : AccessibilityService() {
             ke = KeyEventConverter.toAndroidKeyEvent(keyEvent)
         }
         ke?.let { event ->
-            if (tryHandleFreeZonaPlaybackKey(event, textToCommit)) {
+            if (tryHandleTvPlaybackKey(event, textToCommit)) {
                 return
             } else if (tryHandleVolumeKeyEvent(event)) {
                 return
@@ -847,21 +847,28 @@ class InputService : AccessibilityService() {
     // apps such as the launcher react to focus and click, not to touch.
     internal fun foregroundPackage(): String? = rootInActiveWindow?.packageName?.toString()
 
-    private fun freeZonaPlaybackHasFocus(): Boolean =
-        W2VideoCapture.freeZonaPlayerOpen && foregroundPackage() == W2VideoCapture.FREEZONA_PACKAGE
+    private fun playbackHasFocus(): Boolean =
+        W2VideoCapture.playerPackage?.let { it == foregroundPackage() } == true
 
     private fun togglePlayback() {
-        if (sendRootMouse(RootMouseBridge.MEDIA_PLAY_PAUSE, 0, 0)) return
+        // FreeZona uses media-session keys; RUTUBE handles Space in its player.
+        val command = if (W2VideoCapture.playerPackage == W2VideoCapture.FREEZONA_PACKAGE) {
+            RootMouseBridge.MEDIA_PLAY_PAUSE
+        } else {
+            RootMouseBridge.PLAYER_SPACE
+        }
+        if (sendRootMouse(command, 0, 0)) return
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
         val key = KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE
         audio.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, key))
         audio.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, key))
     }
 
-    private fun tryHandleFreeZonaPlaybackKey(event: KeyEventAndroid, text: String?): Boolean {
+    private fun tryHandleTvPlaybackKey(event: KeyEventAndroid, text: String?): Boolean {
         val space = event.keyCode == KeyEventAndroid.KEYCODE_SPACE || text == " "
-        if ((!space && event.keyCode != KeyEventAndroid.KEYCODE_ESCAPE) ||
-            !event.hasNoModifiers() || !freeZonaPlaybackHasFocus() || isEditableFocused()
+        val escape = event.keyCode == KeyEventAndroid.KEYCODE_ESCAPE || text == "\u001b"
+        if (!W2VideoCapture.supportsDevice(packageName) || !event.hasNoModifiers() ||
+            (!escape && !(space && playbackHasFocus() && !isEditableFocused()))
         ) return false
         if (event.action == KeyEventAndroid.ACTION_DOWN) {
             if (space) togglePlayback()

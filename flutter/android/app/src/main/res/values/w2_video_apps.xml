@@ -5,4 +5,9 @@
     <string name="w2_video_apps_selected">Selected apps only</string>
     <string name="w2_video_apps_empty">No launchable apps found.</string>
     <string name="w2_video_apps_apply">Apply</string>
+    <string name="w2_video_quality_title">Video mode quality</string>
+    <string name="w2_video_resolution_title">Capture resolution</string>
+    <string name="w2_video_resolution_value">Resolution: %1$d × %2$d</string>
+    <string name="w2_video_fps_title">Frame rate limit</string>
+    <string name="w2_video_fps_value">%1$d fps</string>
 </resources>
