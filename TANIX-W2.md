@@ -21,7 +21,7 @@ The root mouse bridge requires an explicitly configured root launcher. Automatic
 
 1. Connect from a desktop over the LAN and check clicks, wheel scrolling, and dragging in the TV launcher.
 2. Play media in an app that allows playback capture. Check audio continuity, enter and leave fullscreen video, then verify that the menu view returns to its normal resolution.
-3. Enable a settings PIN, leave and re-enter Settings, and unlock with the on-screen digits or USB keyboard.
+3. Enable a settings PIN with the on-screen digits or USB keyboard. On a TV remote, focus the confirmation field and press OK to select it before entering the PIN again. Leave and re-enter Settings, then unlock with the on-screen digits.
 4. Reboot the box and confirm the direct-access listener and screen capture return automatically with the configured launcher.
 
 The full TV branch and the narrow upstream audio patch have different scopes. [PR #17559](https://github.com/rustdesk/rustdesk/pull/17559) was closed because it changed audio buffering for all Android devices. The [compatibility branch](https://github.com/CloneAdm/rustdesk/tree/fix/android11-tv-playback-capture) isolates PCM16 conversion to Android 11 TV playback and keeps the standard Rust audio path. It still needs its own device test.
