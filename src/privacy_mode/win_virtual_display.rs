@@ -143,6 +143,47 @@ fn decode_display_name(name: &[WCHAR]) -> Result<String, std::string::FromUtf16E
     String::from_utf16(&name[..end])
 }
 
+// Plugging the virtual display in makes Windows restore the mode it saved for that set of
+// displays, which can differ from the current one, so preparation reads it before plugging in.
+static NATIVE_RESOLUTION: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+
+pub fn record_native_resolution() {
+    *NATIVE_RESOLUTION.lock().unwrap() = native_resolution();
+}
+
+// Windows has no official API to set the virtual display's scale,
+// so only a primary display at 100% is matched.
+fn native_resolution() -> Option<(usize, usize)> {
+    use winapi::{
+        shared::{windef::POINT, winerror::S_OK},
+        um::{
+            shellscalingapi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+            winuser::{
+                GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+                USER_DEFAULT_SCREEN_DPI,
+            },
+        },
+    };
+
+    let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as _;
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        if GetMonitorInfoW(monitor, &mut info) == FALSE
+            || GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) != S_OK
+        {
+            return None;
+        }
+    }
+    let (w, h) = (
+        info.rcMonitor.right - info.rcMonitor.left,
+        info.rcMonitor.bottom - info.rcMonitor.top,
+    );
+    log::info!("Primary display: {}x{}, dpi {}", w, h, dpi_x);
+    (dpi_x == USER_DEFAULT_SCREEN_DPI as u32 && w > 0 && h > 0).then_some((w as _, h as _))
+}
+
 pub struct PrivacyModeImpl {
     impl_key: String,
     conn_id: i32,
@@ -582,6 +623,12 @@ impl PrivacyMode for PrivacyModeImpl {
             bail!(NO_PHYSICAL_DISPLAYS);
         }
 
+        let native_resolution = NATIVE_RESOLUTION
+            .lock()
+            .unwrap()
+            .take()
+            .or_else(native_resolution)
+            .filter(|_| self.displays.iter().any(|d| d.primary));
         let is_async_mode = self.is_async_privacy_mode();
         let mut guard = TurnOnGuard {
             privacy_mode: self,
@@ -598,12 +645,23 @@ impl PrivacyMode for PrivacyModeImpl {
         let primary_display_name = guard.set_primary_display()?;
         guard.disable_physical_displays()?;
         Self::commit_change_display(CDS_RESET)?;
-        // Explicitly set the resolution(virtual display) to 1920x1080.
-        allow_err!(crate::platform::change_resolution(
-            &primary_display_name,
-            1920,
-            1080
-        ));
+        let is_native = native_resolution.map_or(false, |(w, h)| {
+            match crate::platform::change_resolution(&primary_display_name, w, h) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::warn!("Failed to match the physical resolution {}x{}: {}", w, h, e);
+                    false
+                }
+            }
+        });
+        if !is_native {
+            // Explicitly set the resolution(virtual display) to 1920x1080.
+            allow_err!(crate::platform::change_resolution(
+                &primary_display_name,
+                1920,
+                1080
+            ));
+        }
         let reg_connectivity_2 = reg_display_settings::read_reg_connectivity()?;
 
         let registry =
