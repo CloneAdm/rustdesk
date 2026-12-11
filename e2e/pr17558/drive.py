@@ -106,6 +106,7 @@ def main():
         time.sleep(3)
         print("set native mode:", rc, disp.primary(), flush=True)
         case("native", FALLBACK if variant == "base" else r1)
+        case("native-again", FALLBACK if variant == "base" else r1)
 
         sc = disp.get_scale(p0["name"])
         print("scale range:", sc, flush=True)

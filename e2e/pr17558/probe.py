@@ -10,6 +10,7 @@ import os
 import secrets
 import socket
 import sys
+import threading
 import time
 
 import av
@@ -120,13 +121,30 @@ def main():
     def refresh():
         c.send(pb.Message(misc=pb.Misc(refresh_video=True)))
 
+    def watch(stop, log):
+        last, t0 = None, time.time()
+        while not stop.is_set():
+            now = [f"{d['name'][4:]}{'*' if d['primary'] else ''}{'(amyuni)' if d['amyuni'] else ''}={d.get('mode')}"
+                   for d in disp.devices() if d["active"]]
+            if now != last:
+                log.append([round(time.time() - t0, 2)] + now)
+                last = now
+            time.sleep(0.1)
+
     def toggle(on):
+        stop, log = threading.Event(), []
+        th = threading.Thread(target=watch, args=(stop, log), daemon=True)
+        th.start()
         n = len(c.privacy)
         c.send(pb.Message(misc=pb.Misc(toggle_privacy_mode=pb.TogglePrivacyMode(impl_key=IMPL, on=on))))
         t = time.time()
         c.pump(150, lambda: len(c.privacy) > n)
         out[f"privacy_{'on' if on else 'off'}"] = c.privacy[n:] or "no reply"
         out[f"seconds_to_{'on' if on else 'off'}"] = round(time.time() - t, 1)
+        c.pump(1)
+        stop.set()
+        th.join()
+        out[f"displays_during_{'on' if on else 'off'}"] = log
 
     c = Conn()
     try:
