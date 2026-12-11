@@ -5,6 +5,8 @@ import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.os.SystemClock;
 import android.view.InputDevice;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import androidx.annotation.Keep;
 import java.io.DataInputStream;
@@ -15,6 +17,7 @@ import java.lang.reflect.Method;
 @Keep
 public final class RootMouseBridge {
     static final String SOCKET = "rustdesk-w2-test-mouse";
+    static final int MEDIA_PLAY_PAUSE = -1;
     private final InputManager manager;
     private final Method inject;
     private int x;
@@ -64,6 +67,17 @@ public final class RootMouseBridge {
     }
 
     private void packet(int mask, int px, int py) throws Exception {
+        if (mask == MEDIA_PLAY_PAUSE) {
+            long now = SystemClock.uptimeMillis();
+            for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+                KeyEvent event = new KeyEvent(now, now, action, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                        0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD);
+                if (!Boolean.TRUE.equals(inject.invoke(manager, event, 0))) {
+                    throw new IllegalStateException("Play/pause injection rejected");
+                }
+            }
+            return;
+        }
         int type = mask & 7;
         if (type == 3 || type == 4) {
             if (mask == 523331) py = -1;

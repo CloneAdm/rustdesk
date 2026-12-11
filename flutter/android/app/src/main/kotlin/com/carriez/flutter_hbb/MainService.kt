@@ -402,17 +402,36 @@ class MainService : Service() {
                     PixelFormat.RGBA_8888,
                     4
                 ).apply {
-                    setOnImageAvailableListener({ imageReader: ImageReader ->
+                    val reader = this
+                    val useTvModes = W2VideoCapture.supports(
+                        packageName, SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.scale
+                    )
+                    var lastFrameAt = 0L
+                    var pending = false
+                    val deliver = Runnable {
+                        pending = false
                         try {
-                            // If not call acquireLatestImage, listener will not be called again
-                            imageReader.acquireLatestImage().use { image ->
-                                if (image == null || !isStart || w2VideoCapture?.active == true) return@setOnImageAvailableListener
-                                val planes = image.planes
-                                val buffer = planes[0].buffer
+                            reader.acquireLatestImage().use { image ->
+                                if (image == null || !isStart || imageReader !== reader) return@use
+                                val buffer = image.planes[0].buffer
                                 buffer.rewind()
-                                FFI.onVideoFrameUpdate(buffer)
+                                lastFrameAt = android.os.SystemClock.uptimeMillis()
+                                val w2 = w2VideoCapture
+                                if (useTvModes && w2 != null) w2.projectionFrame(buffer)
+                                else FFI.onVideoFrameUpdate(buffer)
                             }
-                        } catch (ignored: java.lang.Exception) {
+                        } catch (ignored: Exception) {
+                        }
+                    }
+                    setOnImageAvailableListener({
+                        if (!pending) {
+                            val now = android.os.SystemClock.uptimeMillis()
+                            val delay = if (useTvModes) max(0L, 125L - (now - lastFrameAt)) else 0L
+                            if (delay > 0L) {
+                                pending = serviceHandler?.postDelayed(deliver, delay) == true
+                            } else {
+                                deliver.run()
+                            }
                         }
                     }, serviceHandler)
                 }

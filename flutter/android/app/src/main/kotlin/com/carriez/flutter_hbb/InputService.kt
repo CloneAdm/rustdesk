@@ -284,7 +284,8 @@ class InputService : AccessibilityService() {
                     return
                 }
                 if (!tryClickNodeAt(tvTapDownX, tvTapDownY)) {
-                    endGesture(mouseX, mouseY)
+                    if (freeZonaPlaybackHasFocus()) togglePlayback()
+                    else endGesture(mouseX, mouseY)
                 }
                 return
             }
@@ -706,7 +707,9 @@ class InputService : AccessibilityService() {
             ke = KeyEventConverter.toAndroidKeyEvent(keyEvent)
         }
         ke?.let { event ->
-            if (tryHandleVolumeKeyEvent(event)) {
+            if (tryHandleFreeZonaPlaybackKey(event, textToCommit)) {
+                return
+            } else if (tryHandleVolumeKeyEvent(event)) {
                 return
             } else if (tryHandlePowerKeyEvent(event)) {
                 return
@@ -842,6 +845,31 @@ class InputService : AccessibilityService() {
 
     // Clicks the view under (x, y) with accessibility actions. Android TV
     // apps such as the launcher react to focus and click, not to touch.
+    internal fun foregroundPackage(): String? = rootInActiveWindow?.packageName?.toString()
+
+    private fun freeZonaPlaybackHasFocus(): Boolean =
+        W2VideoCapture.freeZonaPlayerOpen && foregroundPackage() == W2VideoCapture.FREEZONA_PACKAGE
+
+    private fun togglePlayback() {
+        if (sendRootMouse(RootMouseBridge.MEDIA_PLAY_PAUSE, 0, 0)) return
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        val key = KeyEventAndroid.KEYCODE_MEDIA_PLAY_PAUSE
+        audio.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_DOWN, key))
+        audio.dispatchMediaKeyEvent(KeyEventAndroid(KeyEventAndroid.ACTION_UP, key))
+    }
+
+    private fun tryHandleFreeZonaPlaybackKey(event: KeyEventAndroid, text: String?): Boolean {
+        val space = event.keyCode == KeyEventAndroid.KEYCODE_SPACE || text == " "
+        if ((!space && event.keyCode != KeyEventAndroid.KEYCODE_ESCAPE) ||
+            !event.hasNoModifiers() || !freeZonaPlaybackHasFocus() || isEditableFocused()
+        ) return false
+        if (event.action == KeyEventAndroid.ACTION_DOWN) {
+            if (space) togglePlayback()
+            else performGlobalAction(GLOBAL_ACTION_BACK)
+        }
+        return true
+    }
+
     private fun tryClickNodeAt(x: Int, y: Int): Boolean {
         val node = findClickableNodeAt(x, y) ?: return false
         val bounds = Rect()
