@@ -102,6 +102,47 @@ class InputService : AccessibilityService() {
     }
 
     private val logTag = "input service"
+    private var rootMouseSocket: android.net.LocalSocket? = null
+    private var rootMouseOutput: java.io.DataOutputStream? = null
+    private var rootMouseRetryAt = 0L
+
+    @Synchronized
+    private fun closeRootMouse() {
+        try {
+            rootMouseSocket?.close()
+        } catch (_: java.io.IOException) {
+        } finally {
+            rootMouseSocket = null
+            rootMouseOutput = null
+        }
+    }
+
+    @Synchronized
+    private fun sendRootMouse(mask: Int, x: Int, y: Int): Boolean {
+        if (packageName != "com.carriez.flutter_hbb.audiotest" || !isTv) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        if (rootMouseOutput == null && now < rootMouseRetryAt) return false
+        try {
+            if (rootMouseOutput == null) {
+                val socket = android.net.LocalSocket()
+                rootMouseSocket = socket
+                socket.connect(android.net.LocalSocketAddress(RootMouseBridge.SOCKET))
+                if (socket.peerCredentials.uid != 0) {
+                    closeRootMouse()
+                    rootMouseRetryAt = now + 2000L
+                    return false
+                }
+                rootMouseOutput = java.io.DataOutputStream(socket.outputStream)
+            }
+            val packet = java.nio.ByteBuffer.allocate(12).putInt(mask).putInt(x).putInt(y)
+            rootMouseOutput?.write(packet.array())
+            return true
+        } catch (_: java.io.IOException) {
+            closeRootMouse()
+            rootMouseRetryAt = now + 2000L
+            return false
+        }
+    }
     private var leftIsDown = false
     private var touchPath = Path()
     private var stroke: GestureDescription.StrokeDescription? = null
@@ -170,6 +211,16 @@ class InputService : AccessibilityService() {
                 }
             }
         }
+
+        val eventType = mask and MOUSE_TYPE_MASK
+        val rootHandled = when {
+            eventType == MOUSE_TYPE_WHEEL || eventType == MOUSE_TYPE_TRACKPAD ->
+                sendRootMouse(mask, _x, _y)
+            eventType == 0 || mask == LEFT_DOWN || mask == LEFT_UP ->
+                sendRootMouse(mask, mouseX, mouseY)
+            else -> false
+        }
+        if (rootHandled) return
 
         // left button down, was up
         if (mask == LEFT_DOWN) {
@@ -1267,6 +1318,7 @@ class InputService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        closeRootMouse()
         ctx = null
         // Keep this fallback even though onUnbind usually notifies first.
         notifyInputState()
@@ -1274,6 +1326,7 @@ class InputService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        closeRootMouse()
         ctx = null
         notifyInputState()
         return super.onUnbind(intent)
