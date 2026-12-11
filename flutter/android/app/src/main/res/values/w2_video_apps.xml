@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w2_video_apps_title">Video mode apps</string>
+    <string name="w2_video_apps_all">All apps</string>
+    <string name="w2_video_apps_selected">Selected apps only</string>
+    <string name="w2_video_apps_empty">No launchable apps found.</string>
+    <string name="w2_video_apps_apply">Apply</string>
+</resources>

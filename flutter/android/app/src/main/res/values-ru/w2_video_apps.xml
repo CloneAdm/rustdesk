@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w2_video_apps_title">Приложения для видеорежима</string>
+    <string name="w2_video_apps_all">Все приложения</string>
+    <string name="w2_video_apps_selected">Только выбранные приложения</string>
+    <string name="w2_video_apps_empty">Приложения для запуска не найдены.</string>
+    <string name="w2_video_apps_apply">Применить</string>
+</resources>

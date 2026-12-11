@@ -108,6 +108,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   var _isUsingPublicServer = false;
   var _allowAskForNoteAtEndOfConnection = false;
   var _preventSleepWhileConnected = true;
+  String? _w2VideoAppsTitle;
 
   _SettingsState() {
     _enableAbr = option2bool(
@@ -164,6 +165,12 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       var update = false;
+
+      if (isAndroid) {
+        _w2VideoAppsTitle = await gFFI.invokeMethodWithResult<String>(
+            'get_w2_video_apps_title');
+        update = _w2VideoAppsTitle != null;
+      }
 
       if (_hasIgnoreBattery) {
         if (await checkAndUpdateIgnoreBatteryStatus()) {
@@ -967,6 +974,12 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
         ]),
         if (isAndroid)
           SettingsSection(title: Text(translate('Hardware Codec')), tiles: [
+            if (!disabledSettings && _w2VideoAppsTitle != null)
+              SettingsTile(
+                title: Text(_w2VideoAppsTitle!),
+                leading: const Icon(Icons.video_settings),
+                onPressed: (_) => gFFI.invokeMethod('show_w2_video_apps'),
+              ),
             SettingsTile.switchTile(
               title: Text(translate('Enable hardware codec')),
               initialValue: _enableHardwareCodec,

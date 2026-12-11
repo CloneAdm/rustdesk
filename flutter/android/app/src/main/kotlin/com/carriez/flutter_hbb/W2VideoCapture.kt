@@ -30,24 +30,30 @@ internal class W2VideoCapture(private val handler: Handler) {
         var freeZonaPlayerOpen = false
             private set
 
-        fun supports(packageName: String, width: Int, height: Int, scale: Int): Boolean =
+        fun supportsDevice(packageName: String): Boolean =
             packageName == "com.carriez.flutter_hbb.audiotest" &&
-                Build.MODEL == "W2" && Build.DEVICE == "p281" &&
-                width * scale == 1920 && height * scale == 1080
+                Build.MODEL == "W2" && Build.DEVICE == "p281"
 
-        private fun isFreeZonaDecoding(): Boolean {
-            if (InputService.ctx?.foregroundPackage() != FREEZONA_PACKAGE) return false
+        fun supports(packageName: String, width: Int, height: Int, scale: Int): Boolean =
+            supportsDevice(packageName) && width * scale == 1920 && height * scale == 1080
+
+        private fun decoderCounters(): List<Long> {
             return try {
-                // The decoder stays open during a pause and closes when the player exits.
                 decoderStatus.useLines { lines ->
-                    lines.any { it.trimStart().startsWith("device name :") }
+                    lines.mapNotNull { line ->
+                        val name = line.substringBefore(':').trim()
+                        if (name == "frame count") line.substringAfter(':').trim().toLongOrNull()
+                        else null
+                    }.toList()
                 }
             } catch (_: IOException) {
-                false
+                emptyList()
             }
         }
     }
 
+
+    private val playback = W2DecoderPlayback()
     private var handle = 0L
     private var poll: Runnable? = null
     private var watch: Runnable? = null
@@ -56,13 +62,18 @@ internal class W2VideoCapture(private val handler: Handler) {
     private var active = false
 
     // Both sources run on the service looper and feed the same RustDesk frame queue.
-    fun start(width: Int, height: Int) {
+    fun start(
+        width: Int, height: Int, excludedPackages: Set<String>, preferences: W2VideoAppPreferences
+    ) {
         handler.post {
             reset()
             val task = object : Runnable {
                 override fun run() {
-                    freeZonaPlayerOpen = isFreeZonaDecoding()
-                    if (!freeZonaPlayerOpen) {
+                    val foreground = InputService.ctx?.foregroundPackage()
+                        ?.takeUnless { it in excludedPackages }
+                    val videoOnScreen = playback.update(foreground, decoderCounters())
+                    freeZonaPlayerOpen = videoOnScreen && foreground == FREEZONA_PACKAGE
+                    if (!videoOnScreen || foreground == null || !preferences.allows(foreground)) {
                         if (handle != 0L) releaseVideo()
                         retryAt = 0L
                     } else if (handle == 0L && SystemClock.uptimeMillis() >= retryAt &&
@@ -117,7 +128,7 @@ internal class W2VideoCapture(private val handler: Handler) {
                     return
                 }
                 if (result == 1) {
-                    if (!active) Log.i(TAG, "Video mode: Amlogic capture")
+                    if (!active) Log.i(TAG, "Video mode: Amlogic capture (${playback.owner})")
                     active = true
                     lastFrameAt = now
                     FFI.onVideoFrameUpdate(buffer)
@@ -151,6 +162,7 @@ internal class W2VideoCapture(private val handler: Handler) {
         watch?.let { handler.removeCallbacks(it) }
         watch = null
         freeZonaPlayerOpen = false
+        playback.reset()
         retryAt = 0L
         // A service restart can change the negotiated frame dimensions.
         lastProjection = null

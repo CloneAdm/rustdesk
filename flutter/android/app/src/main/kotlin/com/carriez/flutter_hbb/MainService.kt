@@ -634,7 +634,11 @@ class MainService : Service() {
         if (!useVP9 && W2VideoCapture.supports(
                 packageName, SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.scale
             )) {
-            w2VideoCapture?.start(SCREEN_INFO.width, SCREEN_INFO.height)
+            val home = W2VideoAppPreferences.homePackage(this)
+            val excluded = setOfNotNull(packageName, home, "android", "com.android.systemui")
+            w2VideoCapture?.start(
+                SCREEN_INFO.width, SCREEN_INFO.height, excluded, W2VideoAppPreferences(this)
+            )
         }
         MainActivity.rdClipboardManager?.setCaptureStarted(_isStart)
         return true

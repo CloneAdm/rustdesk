@@ -290,6 +290,18 @@ class MainActivity : FlutterActivity() {
             if (documentPicker.handle(call, result)) return@setMethodCallHandler
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
+                "get_w2_video_apps_title" -> {
+                    result.success(
+                        if (W2VideoCapture.supportsDevice(packageName)) {
+                            getString(R.string.w2_video_apps_title)
+                        } else null
+                    )
+                }
+                "show_w2_video_apps" -> {
+                    val supported = W2VideoCapture.supportsDevice(packageName)
+                    if (supported) W2VideoAppPreferences(this).show(this)
+                    result.success(supported)
+                }
                 "init_service" -> {
                     Intent(activity, MainService::class.java).also {
                         bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)
