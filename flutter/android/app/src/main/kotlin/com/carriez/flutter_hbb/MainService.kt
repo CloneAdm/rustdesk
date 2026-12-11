@@ -185,6 +185,7 @@ class MainService : Service() {
 
     private var serviceLooper: Looper? = null
     private var serviceHandler: Handler? = null
+    private var w2VideoCapture: W2VideoCapture? = null
 
     private val powerManager: PowerManager by lazy { applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager }
     private val wakeLock: PowerManager.WakeLock by lazy { powerManager.newWakeLock(PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "rustdesk:wakelock")}
@@ -243,7 +244,7 @@ class MainService : Service() {
         HandlerThread("Service", Process.THREAD_PRIORITY_BACKGROUND).apply {
             start()
             serviceLooper = looper
-            serviceHandler = Handler(looper)
+            serviceHandler = Handler(looper).also { w2VideoCapture = W2VideoCapture(it) }
         }
         updateScreenInfo(resources.configuration.orientation)
         initNotification()
@@ -259,6 +260,7 @@ class MainService : Service() {
     }
 
     override fun onDestroy() {
+        w2VideoCapture?.stop()
         checkMediaPermission()
         stopService(Intent(this, FloatingWindowService::class.java))
         super.onDestroy()
@@ -404,7 +406,7 @@ class MainService : Service() {
                         try {
                             // If not call acquireLatestImage, listener will not be called again
                             imageReader.acquireLatestImage().use { image ->
-                                if (image == null || !isStart) return@setOnImageAvailableListener
+                                if (image == null || !isStart || w2VideoCapture?.active == true) return@setOnImageAvailableListener
                                 val planes = image.planes
                                 val buffer = planes[0].buffer
                                 buffer.rewind()
@@ -610,6 +612,11 @@ class MainService : Service() {
         checkMediaPermission()
         _isStart = true
         FFI.setFrameRawEnable("video",true)
+        if (!useVP9 && W2VideoCapture.supports(
+                packageName, SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.scale
+            )) {
+            w2VideoCapture?.start(SCREEN_INFO.width, SCREEN_INFO.height)
+        }
         MainActivity.rdClipboardManager?.setCaptureStarted(_isStart)
         return true
     }
@@ -632,6 +639,7 @@ class MainService : Service() {
         Log.d(logTag, "Stop Capture")
         captureRestartPending = false
         captureRestartInVoiceCall = false
+        w2VideoCapture?.stop()
         FFI.setFrameRawEnable("video",false)
         _isStart = false
         MainActivity.rdClipboardManager?.setCaptureStarted(_isStart)
