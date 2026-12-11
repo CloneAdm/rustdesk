@@ -133,6 +133,7 @@ class _DropDownAction extends StatelessWidget {
           ];
         },
         onSelected: (value) async {
+          if (!await gFFI.invokeMethod('w2_settings_unlock')) return;
           if (value == "changeID") {
             changeIdDialog();
           } else if (value == "setPermanentPassword") {

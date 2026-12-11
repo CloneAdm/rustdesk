@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w2_settings_pin_title">PIN настроек</string>
+    <string name="w2_settings_unlock">Разблокировать настройки</string>
+    <string name="w2_settings_pin">PIN</string>
+    <string name="w2_settings_pin_confirm">Подтвердите PIN</string>
+    <string name="w2_settings_pin_remove">Удалить PIN</string>
+    <string name="w2_settings_pin_length">Введите от 6 до 12 цифр.</string>
+    <string name="w2_settings_pin_invalid">Неверный PIN.</string>
+    <string name="w2_settings_pin_wait">Подождите 5 секунд и повторите.</string>
+    <string name="w2_settings_pin_mismatch">PIN не совпадают.</string>
+</resources>

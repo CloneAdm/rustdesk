@@ -110,6 +110,9 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   var _preventSleepWhileConnected = true;
   String? _w2VideoAppsTitle;
   String? _w2VideoQualityTitle;
+  String? _w2SettingsPinTitle;
+  bool? _w2SettingsLocked;
+  bool _w2SettingsPinEnabled = false;
 
   _SettingsState() {
     _enableAbr = option2bool(
@@ -163,6 +166,9 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (isAndroid) {
+      _readW2SettingsLock();
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       var update = false;
@@ -262,6 +268,9 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && _w2SettingsPinEnabled) {
+      setState(() => _w2SettingsLocked = true);
+    }
     if (state == AppLifecycleState.resumed) {
       () async {
         final ibs = await checkAndUpdateIgnoreBatteryStatus();
@@ -296,9 +305,33 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _readW2SettingsLock() async {
+    final title = await gFFI.invokeMethodWithResult<String>('w2_settings_pin_title');
+    final locked = await gFFI.invokeMethod('w2_settings_pin_enabled');
+    if (!mounted) return;
+    setState(() {
+      _w2SettingsPinTitle = title;
+      _w2SettingsLocked = locked;
+      _w2SettingsPinEnabled = locked;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     Provider.of<FfiModel>(context);
+    if (isAndroid && _w2SettingsLocked != false) {
+      if (_w2SettingsLocked == null) return const SizedBox.shrink();
+      return Center(
+        child: FilledButton.icon(
+          icon: const Icon(Icons.lock_outline),
+          label: Text(translate('Unlock')),
+          onPressed: () async {
+            final unlocked = await gFFI.invokeMethod('w2_settings_unlock');
+            if (unlocked && mounted) setState(() => _w2SettingsLocked = false);
+          },
+        ),
+      );
+    }
     final outgoingOnly = bind.isOutgoingOnly();
     final incomingOnly = bind.isIncomingOnly();
     final customClientSection = CustomSettingsSection(
@@ -776,6 +809,16 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             ],
           ),
         SettingsSection(title: Text(translate("Settings")), tiles: [
+          if (!disabledSettings && _w2SettingsPinTitle != null)
+            SettingsTile(
+              title: Text(_w2SettingsPinTitle!),
+              leading: const Icon(Icons.lock_outline),
+              onPressed: (_) async {
+                if (await gFFI.invokeMethod('w2_settings_pin_change')) {
+                  await _readW2SettingsLock();
+                }
+              },
+            ),
           if (!disabledSettings && !_hideNetwork && !_hideServer)
             SettingsTile(
                 title: Text(translate('ID/Relay Server')),

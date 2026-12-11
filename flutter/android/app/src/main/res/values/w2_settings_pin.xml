@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w2_settings_pin_title">Settings PIN</string>
+    <string name="w2_settings_unlock">Unlock settings</string>
+    <string name="w2_settings_pin">PIN</string>
+    <string name="w2_settings_pin_confirm">Confirm PIN</string>
+    <string name="w2_settings_pin_remove">Remove PIN</string>
+    <string name="w2_settings_pin_length">Enter 6–12 digits.</string>
+    <string name="w2_settings_pin_invalid">Incorrect PIN.</string>
+    <string name="w2_settings_pin_wait">Wait 5 seconds and try again.</string>
+    <string name="w2_settings_pin_mismatch">The PINs do not match.</string>
+</resources>

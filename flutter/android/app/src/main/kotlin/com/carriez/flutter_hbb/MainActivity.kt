@@ -290,6 +290,20 @@ class MainActivity : FlutterActivity() {
             if (documentPicker.handle(call, result)) return@setMethodCallHandler
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
+                "w2_settings_pin_enabled" ->
+                    result.success(W2VideoCapture.supportsDevice(packageName) && W2SettingsLock(this).enabled)
+                "w2_settings_pin_title" ->
+                    result.success(if (W2VideoCapture.supportsDevice(packageName)) getString(R.string.w2_settings_pin_title) else null)
+                "w2_settings_unlock" -> {
+                    if (W2VideoCapture.supportsDevice(packageName)) {
+                        W2SettingsLock(this).unlock { result.success(it) }
+                    } else result.success(true)
+                }
+                "w2_settings_pin_change" -> {
+                    if (W2VideoCapture.supportsDevice(packageName)) {
+                        W2SettingsLock(this).change { result.success(it) }
+                    } else result.success(false)
+                }
                 "get_w2_video_apps_title" -> {
                     result.success(
                         if (W2VideoCapture.supportsDevice(packageName)) {

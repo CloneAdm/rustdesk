@@ -131,7 +131,7 @@ class MainService : Service() {
                         if (!isFileTransfer && !isStart) {
                             startCapture()
                         }
-                        onClientAuthorizedNotification(id, type, username, peerId)
+                        onClientAuthorizedNotification(id)
                     } else {
                         loginRequestNotification(id, type, username, peerId)
                     }
@@ -236,6 +236,8 @@ class MainService : Service() {
     private lateinit var notificationManager: NotificationManager
     private lateinit var notificationChannel: String
     private lateinit var notificationBuilder: NotificationCompat.Builder
+    private lateinit var requestNotificationBuilder: NotificationCompat.Builder
+    private var startServerWhenProjectionReady = false
 
     override fun onCreate() {
         super.onCreate()
@@ -350,7 +352,8 @@ class MainService : Service() {
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACT_INIT_MEDIA_PROJECTION_AND_SERVICE) {
             if (intent.getBooleanExtra(EXT_INIT_FROM_BOOT, false)) {
-                FFI.startService()
+                if (mediaProjection != null) FFI.startService()
+                else startServerWhenProjectionReady = true
             }
             Log.d(logTag, "service starting: ${startId}:${Thread.currentThread()}")
             val mediaProjectionManager =
@@ -515,6 +518,10 @@ class MainService : Service() {
         mediaProjection = projection
         mediaProjectionCallback = callback
         _isReady = true
+        if (startServerWhenProjectionReady) {
+            startServerWhenProjectionReady = false
+            FFI.startService()
+        }
         checkMediaPermission()
         if (restartCapture) {
             captureRestartPending = false
@@ -847,22 +854,28 @@ class MainService : Service() {
     private fun initNotification() {
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationChannel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channelId = "RustDesk"
-            val channelName = "RustDesk Service"
+            val channelId = "RustDeskServiceQuiet"
+            val channelName = "RustDesk Service Status"
             val channel = NotificationChannel(
                 channelId,
-                channelName, NotificationManager.IMPORTANCE_HIGH
+                channelName, NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "RustDesk Service Channel"
             }
             channel.lightColor = Color.BLUE
             channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             notificationManager.createNotificationChannel(channel)
+            notificationManager.createNotificationChannel(
+                NotificationChannel("RustDesk", "RustDesk Requests", NotificationManager.IMPORTANCE_HIGH)
+            )
             channelId
         } else {
             ""
         }
         notificationBuilder = NotificationCompat.Builder(this, notificationChannel)
+        requestNotificationBuilder = NotificationCompat.Builder(
+            this, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) "RustDesk" else ""
+        ).setSmallIcon(R.mipmap.ic_stat_logo)
     }
 
     @SuppressLint("UnspecifiedImmutableFlag")
@@ -878,12 +891,13 @@ class MainService : Service() {
         } else {
             PendingIntent.getActivity(this, 0, intent, FLAG_UPDATE_CURRENT)
         }
+        requestNotificationBuilder.setContentIntent(pendingIntent)
         val notification = notificationBuilder
             .setOngoing(true)
             .setSmallIcon(R.mipmap.ic_stat_logo)
-            .setDefaults(Notification.DEFAULT_ALL)
+            .setSilent(true)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentTitle(DEFAULT_NOTIFY_TITLE)
             .setContentText(translate(DEFAULT_NOTIFY_TEXT))
             .setOnlyAlertOnce(true)
@@ -956,7 +970,7 @@ class MainService : Service() {
         username: String,
         peerId: String
     ) {
-        val notification = notificationBuilder
+        val notification = requestNotificationBuilder
             .setOngoing(false)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setContentTitle(translate("Do you accept?"))
@@ -968,20 +982,8 @@ class MainService : Service() {
         notificationManager.notify(getClientNotifyID(clientID), notification)
     }
 
-    private fun onClientAuthorizedNotification(
-        clientID: Int,
-        type: String,
-        username: String,
-        peerId: String
-    ) {
+    private fun onClientAuthorizedNotification(clientID: Int) {
         cancelNotification(clientID)
-        val notification = notificationBuilder
-            .setOngoing(false)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setContentTitle("$type ${translate("Established")}")
-            .setContentText("$username - $peerId")
-            .build()
-        notificationManager.notify(getClientNotifyID(clientID), notification)
     }
 
     private fun voiceCallRequestNotification(
@@ -990,7 +992,7 @@ class MainService : Service() {
         username: String,
         peerId: String
     ) {
-        val notification = notificationBuilder
+        val notification = requestNotificationBuilder
             .setOngoing(false)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setContentTitle(translate("Do you accept?"))
