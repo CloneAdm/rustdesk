@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="w2_settings_pin_backspace">Delete last digit</string>
+    <string name="w2_settings_pin_target">Entering digits in %1$s</string>
     <string name="w2_settings_pin_title">Settings PIN</string>
     <string name="w2_settings_unlock">Unlock settings</string>
     <string name="w2_settings_pin">PIN</string>

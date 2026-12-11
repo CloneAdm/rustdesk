@@ -7,8 +7,11 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.util.Base64
+import android.view.KeyEvent
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.TextView
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
@@ -36,7 +39,54 @@ internal class W2SettingsLock(private val activity: Activity) {
         filters = arrayOf(InputFilter.LengthFilter(12))
         setSingleLine(true)
         transformationMethod = PasswordTransformationMethod.getInstance()
+        showSoftInputOnFocus = false
         importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+    }
+
+    private fun keypad(vararg inputs: EditText): LinearLayout = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        val inset = (16 * resources.displayMetrics.density).toInt()
+        setPadding(inset, 0, inset, 0)
+        var activeInput = inputs.first()
+        val targetLabel = TextView(activity).apply {
+            text = activity.getString(R.string.w2_settings_pin_target, activeInput.hint)
+        }
+        inputs.forEach { field ->
+            addView(field)
+            field.setOnClickListener {
+                activeInput = field
+                targetLabel.text = activity.getString(R.string.w2_settings_pin_target, field.hint)
+            }
+            field.setOnKeyListener { _, keyCode, event ->
+                if (keyCode != KeyEvent.KEYCODE_DPAD_CENTER) return@setOnKeyListener false
+                if (event.action == KeyEvent.ACTION_UP) field.performClick()
+                true
+            }
+        }
+        if (inputs.size > 1) addView(targetLabel)
+        for (keys in listOf("12345", "67890")) {
+            val row = LinearLayout(activity)
+            for (digit in keys) {
+                val key = Button(activity).apply {
+                    text = digit.toString()
+                    minimumWidth = 0
+                    minWidth = 0
+                    setOnClickListener {
+                        activeInput.error = null
+                        activeInput.append(digit.toString())
+                    }
+                }
+                row.addView(key, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            addView(row)
+        }
+        addView(Button(activity).apply {
+            setText(R.string.w2_settings_pin_backspace)
+            setOnClickListener {
+                val value = activeInput.text
+                if (value.isNotEmpty()) value.delete(value.length - 1, value.length)
+            }
+        })
     }
 
     fun unlock(result: (Boolean) -> Unit) {
@@ -47,7 +97,7 @@ internal class W2SettingsLock(private val activity: Activity) {
         val pin = input(R.string.w2_settings_pin)
         val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.w2_settings_unlock)
-            .setView(pin)
+            .setView(keypad(pin))
             .setPositiveButton(android.R.string.ok, null)
             .setNegativeButton(android.R.string.cancel) { _, _ -> result(false) }
             .setOnCancelListener { result(false) }
@@ -89,15 +139,9 @@ internal class W2SettingsLock(private val activity: Activity) {
             }
             val pin = input(R.string.w2_settings_pin)
             val confirm = input(R.string.w2_settings_pin_confirm)
-            val fields = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(32, 0, 32, 0)
-                addView(pin)
-                addView(confirm)
-            }
             val builder = AlertDialog.Builder(activity)
                 .setTitle(R.string.w2_settings_pin_title)
-                .setView(fields)
+                .setView(keypad(pin, confirm))
                 .setPositiveButton(android.R.string.ok, null)
                 .setNegativeButton(android.R.string.cancel) { _, _ -> result(false) }
                 .setOnCancelListener { result(false) }
