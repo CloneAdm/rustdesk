@@ -1,0 +1,50 @@
+--- a/src/platform/windows.rs
++++ b/src/platform/windows.rs
+@@ -1286,5 +1286,47 @@
+ 		assert_eq!(image.width, 2);
+ 		assert_eq!(image.height, 1);
+ 		assert_eq!(image.bytes.as_ref(), &[255, 0, 0, 0, 0, 255, 0, 0]);
++	}
++
++	#[test]
++	fn png_uses_the_formats_windows_apps_read() {
++		use image::ImageEncoder;
++
++		let rgba = vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
++		let mut png = Vec::new();
++		image::codecs::png::PngEncoder::new(&mut png)
++			.write_image(&rgba, 2, 2, image::ExtendedColorType::Rgba8)
++			.unwrap();
++		let native_png = clipboard_win::register_format("PNG").unwrap().get();
++		let mut clipboard = crate::Clipboard::new().unwrap();
++
++		// A PNG-only image, as RustDesk's "copy screenshot" sets it, must reach apps that read the
++		// native "PNG" name or only paste bitmaps.
++		clipboard
++			.set_formats(&[crate::ClipboardData::Image(ImageData::png(png.clone().into()))])
++			.unwrap();
++		assert!(clipboard_win::is_format_avail(native_png));
++		assert!(clipboard_win::is_format_avail(clipboard_win::formats::CF_DIB));
++		let got = clipboard.get_formats(&[crate::ClipboardFormat::ImageRgba]).unwrap();
++		let [crate::ClipboardData::Image(ImageData::Rgba(image))] = got.as_slice() else {
++			panic!("expected an RGBA image, got {got:?}");
++		};
++		assert_eq!((image.width, image.height), (2, 2));
++		assert_eq!(image.bytes.as_ref(), rgba.as_slice());
++
++		// A PNG that another app put only under the native name is read.
++		{
++			let _open = clipboard_win::Clipboard::new_attempts(10).unwrap();
++			clipboard_win::raw::empty().unwrap();
++			clipboard_win::raw::set_without_clear(native_png, &png).unwrap();
++		}
++		let got = clipboard.get_formats(&[crate::ClipboardFormat::ImagePng]).unwrap();
++		assert!(
++			matches!(
++				got.as_slice(),
++				[crate::ClipboardData::Image(ImageData::Png(bytes))] if bytes.as_ref() == png.as_slice()
++			),
++			"expected the native PNG, got {got:?}"
++		);
+ 	}
+ }

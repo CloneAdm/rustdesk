@@ -1,0 +1,148 @@
+name: arboard-pr16-fix
+on:
+  push:
+    branches: [e2e/arboard-pr16-fix2]
+permissions:
+  contents: read
+  actions: read
+env:
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  RUSTDESK_REF: 8a9417231c921530d75dc7426c44077c27629ced
+  ARBOARD_BASE: c7d5781f563176df9efd8df6287e823fb1b9bed5
+jobs:
+  unit:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: arboard base, fix and test-only trees
+        shell: bash
+        run: |
+          git clone -q https://github.com/rustdesk-org/arboard.git arb
+          for d in base fix ctrl; do git -C arb worktree add -q ../arb-$d $ARBOARD_BASE; done
+          git -C arb-fix apply ../probe/fix.patch
+          git -C arb-ctrl apply ../probe/test-only.patch
+          for d in base fix; do cp probe/pr16_probe.rs arb-$d/examples/; done
+          git -C arb-fix diff --stat; rustc -V
+      - name: Windows unit tests with the fix
+        working-directory: arb-fix
+        run: cargo test --lib platform::windows::tests -- --test-threads=1
+      - name: The new test fails without the fix
+        shell: bash
+        working-directory: arb-ctrl
+        run: |
+          if cargo test --lib platform::windows::tests::png_uses_the_formats_windows_apps_read -- --test-threads=1; then
+            echo "CONTROL FAILED: the test passed without the fix"; exit 1
+          fi
+          echo "CONTROL OK: the test fails without the fix"
+      - name: Build probes
+        shell: bash
+        run: |
+          (cd arb-base && cargo build -q --release --example pr16_probe)
+          (cd arb-fix && cargo build -q --release --example pr16_probe)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -q PySide6==6.8.1
+      - name: In-process probe (base, then fix)
+        shell: pwsh
+        run: ./probe/run.ps1
+      - name: PNG bomb on 32-bit, trimmed fix without and with the cap
+        shell: bash
+        run: |
+          rustup target add i686-pc-windows-msvc
+          python probe/make_bomb.py bomb.png
+          git -C arb worktree add -q ../arb-nocap $ARBOARD_BASE
+          git -C arb-nocap apply ../probe/nocap.patch
+          for d in nocap fix; do
+            cp probe/pr16_probe.rs arb-$d/examples/
+            (cd arb-$d && cargo build -q --release --target i686-pc-windows-msvc --example pr16_probe)
+          done
+          for d in nocap fix; do
+            echo "== $d (i686)"
+            rc=0; ./arb-$d/target/i686-pc-windows-msvc/release/examples/pr16_probe.exe bomb bomb.png || rc=$?
+            echo "exit=$rc"
+          done
+
+  e2e:
+    name: e2e ${{ matrix.variant }}
+    runs-on: windows-2022
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, nocap, fix]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ env.RUSTDESK_REF }}
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: h
+          persist-credentials: false
+      - name: arboard ${{ matrix.variant }} and the probe exe
+        shell: bash
+        run: |
+          git clone -q https://github.com/rustdesk-org/arboard.git ../arb
+          git -C ../arb checkout -q $ARBOARD_BASE
+          if [ "${{ matrix.variant }}" != base ]; then git -C ../arb apply "$PWD/h/probe/${{ matrix.variant }}.patch"; fi
+          git -C ../arb diff --stat
+          cp h/probe/pr16_probe.rs ../arb/examples/
+          (cd ../arb && cargo build -q --release --example pr16_probe)
+          printf '\n[patch."https://github.com/rustdesk-org/arboard"]\narboard = { path = "../arb" }\n' >> Cargo.toml
+      - name: Install LLVM and Clang
+        uses: rustdesk-org/install-llvm-action-32bit@6aa7d9ad3df84dff01cd4596dd0fc880a7f47fce
+        with:
+          version: ${{ env.LLVM_VERSION }}
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install nightly-2023-10-13-i686-pc-windows-msvc \
+            --target i686-pc-windows-msvc --component rustfmt \
+            --profile minimal --no-self-update --force-non-host
+          rustup default nightly-2023-10-13-i686-pc-windows-msvc --force-non-host
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: i686-pc-windows-msvc
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources }}
+          VCPKG_DEFAULT_HOST_TRIPLET: x86-windows-static
+        shell: bash
+        run: $VCPKG_ROOT/vcpkg install --triplet x86-windows-static --x-install-root="$VCPKG_ROOT/installed"
+      - name: Build rustdesk (Sciter x86, release features)
+        shell: bash
+        run: |
+          python3 res/inline-sciter.py
+          sed -i 's/branch = "dyn"/branch = "dyn_x86"/g' ./Cargo.toml
+          cargo update -p sciter-rs --precise 674e07d3066ca9a92ced3816203ab6b652629d1e
+          cargo build --features inline,vram,hwcodec --release --bins
+          grep -A2 'name = "arboard"' Cargo.lock
+          mkdir -p Release
+          mv target/release/rustdesk.exe Release/
+          curl -LJ -o Release/sciter.dll https://github.com/c-smile/sciter-sdk/raw/f33df075d9eb2f8d252cb88f1b2c8096e56197ed/bin.win/x32/sciter.dll
+          echo "285f3e6a051a7c61845cd7e4d2120781b6bdf411239f70a85c65b38a52d38f28  Release/sciter.dll" | sha256sum -c -
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python packages and message_pb2
+        shell: bash
+        run: |
+          python -m pip install -q PySide6==6.8.1 psutil==6.1.1 zstandard==0.23.0 protobuf==5.29.3 grpcio-tools==1.71.0
+          python -m grpc_tools.protoc -I libs/base/protos --python_out h/e2e libs/base/protos/message.proto
+          python h/probe/make_bomb.py bomb.png
+      - name: Session e2e (${{ matrix.variant }})
+        shell: powershell
+        working-directory: h
+        run: .\e2e\run.ps1 -Exe "$env:GITHUB_WORKSPACE\Release\rustdesk.exe" -ProbeExe "$env:GITHUB_WORKSPACE\..\arb\target\release\examples\pr16_probe.exe" -Bomb "$env:GITHUB_WORKSPACE\bomb.png"
