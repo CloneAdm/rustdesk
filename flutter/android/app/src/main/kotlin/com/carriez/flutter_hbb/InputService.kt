@@ -105,6 +105,7 @@ class InputService : AccessibilityService() {
     private var rootMouseSocket: android.net.LocalSocket? = null
     private var rootMouseOutput: java.io.DataOutputStream? = null
     private var rootMouseRetryAt = 0L
+    private var rootMouseDragging = false
 
     @Synchronized
     private fun closeRootMouse() {
@@ -114,6 +115,7 @@ class InputService : AccessibilityService() {
         } finally {
             rootMouseSocket = null
             rootMouseOutput = null
+            rootMouseDragging = false
         }
     }
 
@@ -213,14 +215,19 @@ class InputService : AccessibilityService() {
         }
 
         val eventType = mask and MOUSE_TYPE_MASK
-        val rootHandled = when {
-            eventType == MOUSE_TYPE_WHEEL || eventType == MOUSE_TYPE_TRACKPAD ->
-                sendRootMouse(mask, _x, _y)
-            eventType == 0 || mask == LEFT_DOWN || mask == LEFT_UP ->
-                sendRootMouse(mask, mouseX, mouseY)
-            else -> false
+        if (eventType == MOUSE_TYPE_WHEEL || eventType == MOUSE_TYPE_TRACKPAD) {
+            if (sendRootMouse(mask, _x, _y)) return
         }
-        if (rootHandled) return
+        if (rootMouseDragging) {
+            if (mask == LEFT_UP) {
+                sendRootMouse(mask, mouseX, mouseY)
+                rootMouseDragging = false
+                leftIsDown = false
+                return
+            }
+            if (eventType == 0 && sendRootMouse(mask, mouseX, mouseY)) return
+        }
+        if (eventType == 0 && !leftIsDown && sendRootMouse(mask, mouseX, mouseY)) return
 
         // left button down, was up
         if (mask == LEFT_DOWN) {
@@ -288,6 +295,12 @@ class InputService : AccessibilityService() {
             // A slow drag can pass the touch slop without any single move
             // cancelling the long press, so cancel it here.
             isWaitingLongPress = false
+            // A stationary press uses the TV click path. Only pointer travel
+            // beyond the touch slop starts the native mouse drag.
+            if (sendRootMouse(LEFT_DOWN, tvTapDownX, tvTapDownY)) {
+                rootMouseDragging = sendRootMouse(LEFT_MOVE, mouseX, mouseY)
+                if (rootMouseDragging) return
+            }
             tvDragRange = findClickableNodeAt(tvTapDownX, tvTapDownY)?.takeIf { node ->
                 node.rangeInfo != null && node.actionList.any {
                     it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
